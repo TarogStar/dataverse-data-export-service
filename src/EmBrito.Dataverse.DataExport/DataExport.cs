@@ -3,6 +3,7 @@ using EmBrito.Dataverse.DataExport.Core;
 using EmBrito.Dataverse.DataExport.Schema;
 using EmBrito.Dataverse.DataExport.Scripts;
 using EmBrito.Dataverse.DataExport.Sql.Sql;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.PowerPlatform.Dataverse.Client;
@@ -45,6 +46,15 @@ namespace EmBrito.Dataverse.DataExport
 
             // Create database or tables if database does not exist or is empty.
             await dbContext.Database.EnsureCreatedAsync();
+
+            // Upgrade existing databases: add columns introduced after initial release.
+            // EnsureCreatedAsync is a no-op when the DB already exists, so new columns
+            // must be added explicitly. Each statement is idempotent.
+            await dbContext.Database.ExecuteSqlRawAsync(@"
+                IF NOT EXISTS (
+                    SELECT 1 FROM sys.columns
+                    WHERE object_id = OBJECT_ID('_SynchronizedTables') AND name = 'ViewId')
+                ALTER TABLE [_SynchronizedTables] ADD [ViewId] uniqueidentifier NULL;");
 
             // Create attribute filters
             List<Predicate<AttributeMetadata>> attributeFilters = new List<Predicate<AttributeMetadata>>();
@@ -137,7 +147,10 @@ namespace EmBrito.Dataverse.DataExport
 
             if (metadata is null)
             {
-                log.LogInformation($"Metadata not found for remote table {tableSetting.LogicalName}.");
+                var msg = $"Metadata not found for table '{tableSetting.LogicalName}'. Verify the LogicalName in _SynchronizedTables matches the Dataverse entity logical name (not the display name).";
+                log.LogError(msg);
+                await storeService.LogActivity(msg, tableSetting.LogicalName, jobId, isError: true);
+                return (error: true, deleted: false);
             }
             else
             {
@@ -150,6 +163,29 @@ namespace EmBrito.Dataverse.DataExport
                 if (attributeFilters != null)
                 {
                     attributeFilters.ToList().ForEach(f => builder.ExcludeAttributes(f));
+                }
+
+                // When a ViewId is configured, restrict to only the columns in that view.
+                // If the view is not found or has no explicit columns, fall through to all columns.
+                if (tableSetting.ViewId.HasValue)
+                {
+                    try
+                    {
+                        var viewColumns = await metadataService.GetViewColumns(tableSetting.ViewId.Value);
+                        if (viewColumns != null && viewColumns.Count > 0)
+                        {
+                            log.LogInformation($"Filtering columns for table {tableSetting.LogicalName} to {viewColumns.Count} attributes from view {tableSetting.ViewId.Value}.");
+                            builder.IncludeOnlyAttributes(viewColumns);
+                        }
+                        else
+                        {
+                            log.LogInformation($"View {tableSetting.ViewId.Value} for table {tableSetting.LogicalName} uses all-attributes or has no columns. Syncing all columns.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        log.LogWarning(ex, $"Could not retrieve view {tableSetting.ViewId.Value} for table {tableSetting.LogicalName}. Syncing all columns.");
+                    }
                 }
 
                 remoteDefinition = builder.BuildDefinitions();

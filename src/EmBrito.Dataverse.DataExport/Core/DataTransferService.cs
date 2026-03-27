@@ -18,9 +18,7 @@ using Polly;
 using Polly.Contrib.WaitAndRetry;
 using EmBrito.Dataverse.DataExport.Sql.Sql;
 using EmBrito.Dataverse.DataExport.Sql.Models;
-using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace EmBrito.Dataverse.DataExport.Core
 {
@@ -61,23 +59,45 @@ namespace EmBrito.Dataverse.DataExport.Core
             int removedCount = 0;
             bool success = false;
             string responseToken = string.Empty;
-            IDbContextTransaction transaction = null;
             TableSetting tableSetting;
             DataTable newOrUpdated;
-            DataTable removed;            
+            DataTable removed;
 
             try
             {
 
                 tableSetting = await storeService.GetTableSettingsByName(logicalName);
+
+                if (string.IsNullOrWhiteSpace(tableSetting.TableSchema))
+                {
+                    throw new InvalidOperationException($"Table '{logicalName}' has no schema stored in _SynchronizedTables. The schema phase may have failed — check that the LogicalName matches the Dataverse entity logical name and that the local SQL table was created successfully.");
+                }
+
                 var tableDefinition = TableDefinition.FromJson(tableSetting!.TableSchema);
+
+                // When a ViewId is set, the schema was built from only the view's columns.
+                // Use an explicit ColumnSet so we only pull those attributes from Dataverse.
+                ColumnSet columnSet;
+                if (tableSetting.ViewId.HasValue)
+                {
+                    var dvColumns = tableDefinition.Columns
+                        .Select(c => c.Name)
+                        .Where(n => !string.Equals(n, "Id", StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+                    columnSet = new ColumnSet(dvColumns);
+                    log.LogInformation($"Using explicit ColumnSet with {dvColumns.Length} columns for {logicalName} (view-filtered).");
+                }
+                else
+                {
+                    columnSet = new ColumnSet(true);
+                }
 
                 if (!cancelToken.IsCancellationRequested)
                 {
 
                     using (SqlConnection conn = new(dbContext.Database.GetConnectionString()))
                     {
-                        
+
                         conn.Open();
                         log.LogTrace($"Building empty data tables.");
                         newOrUpdated = BuildEmptyDataTable(tableDefinition.Name, conn);
@@ -88,7 +108,7 @@ namespace EmBrito.Dataverse.DataExport.Core
                         CreateStagingTables(tableDefinition, conn);
 
                         log.LogInformation($"Populating staging tables for {logicalName}.");
-                        foreach (var changes in RetrieveAllChanges(logicalName, tableSetting.DataToken, cancelToken))
+                        foreach (var changes in RetrieveAllChanges(logicalName, tableSetting.DataToken, columnSet, cancelToken))
                         {
                             if (changes != null)
                             {
@@ -163,13 +183,9 @@ namespace EmBrito.Dataverse.DataExport.Core
 
                 }
 
-                success = true;
-
             }
             catch (Exception ex)
             {
-
-                if (transaction != null) transaction.Rollback();
                 var errorMessage = CombineExceptionsMessage(logicalName, jobId, ex);
                 //TODO: Maybe add telemtry indicating sync error.
                 log.LogError(ex, errorMessage);
@@ -376,12 +392,9 @@ namespace EmBrito.Dataverse.DataExport.Core
                         continue;
                     }
 
-                    object value = null;
-
-                    if (entity.Contains(col.ColumnName))
-                    {
-                        value = entity[col.ColumnName];
-                    }
+                    object? value = entity.Contains(col.ColumnName)
+                        ? entity[col.ColumnName]
+                        : null;
 
                     row[col.ColumnName] = EntityValueConverter.ToPrimitiveValue(value) ?? DBNull.Value;
 
@@ -424,7 +437,7 @@ namespace EmBrito.Dataverse.DataExport.Core
             }
         }
 
-        IEnumerable<EntityChanges> RetrieveAllChanges(string logicalName, string? requestToken, CancellationToken cancelToken)
+        IEnumerable<EntityChanges> RetrieveAllChanges(string logicalName, string? requestToken, ColumnSet columnSet, CancellationToken cancelToken)
         {
             log.LogInformation($"Retrieving all changes for entity {logicalName}");
             string responseToken = string.Empty;
@@ -432,7 +445,7 @@ namespace EmBrito.Dataverse.DataExport.Core
             var removed = new List<EntityReference>();
             var req = new RetrieveEntityChangesRequest
             {
-                Columns = new ColumnSet(true),
+                Columns = columnSet,
                 DataVersion = requestToken,
                 EntityName = logicalName,
                 PageInfo = new PagingInfo
@@ -455,14 +468,27 @@ namespace EmBrito.Dataverse.DataExport.Core
             {
 
                 pageCount++;
-                RetrieveEntityChangesResponse resp = null;
+                RetrieveEntityChangesResponse? resp = null;
                 upserts = new List<Entity>();
                 removed = new List<EntityReference>();
 
                 retryPolicy.Execute(() => resp = (RetrieveEntityChangesResponse)client.Execute(req));
 
-                upserts.AddRange(resp.EntityChanges.Changes.Select(x => (x as NewOrUpdatedItem)?.NewOrUpdatedEntity).Where(e => e != null).ToList());
-                removed.AddRange(resp.EntityChanges.Changes.Select(x => (x as RemovedOrDeletedItem)?.RemovedItem).Where(e => e != null).ToList());
+                if (resp is null)
+                {
+                    throw new InvalidOperationException($"RetrieveEntityChanges returned null for entity {logicalName} after all retries.");
+                }
+
+                upserts.AddRange(resp.EntityChanges.Changes
+                    .Select(x => (x as NewOrUpdatedItem)?.NewOrUpdatedEntity)
+                    .Where(e => e != null)
+                    .Select(e => e!)
+                    .ToList());
+                removed.AddRange(resp.EntityChanges.Changes
+                    .Select(x => (x as RemovedOrDeletedItem)?.RemovedItem)
+                    .Where(e => e != null)
+                    .Select(e => e!)
+                    .ToList());
 
                 req.PageInfo.PageNumber++;
                 req.PageInfo.PagingCookie = resp.EntityChanges.PagingCookie;

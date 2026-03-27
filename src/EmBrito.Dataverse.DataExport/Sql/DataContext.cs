@@ -20,10 +20,10 @@ namespace EmBrito.Dataverse.DataExport.Sql.Sql
             commandTimeout = commandTimeoutSeconds;
         }
 
-        public DbSet<ActivityLog> ActivityLogs { get; set; }
-        public DbSet<SynchronizationJob> SynchronizationJobs { get; set; }
-        public DbSet<SynchronizationLog> SynchronizationLogs { get; set; }
-        public DbSet<SynchronizedTable> SynchronizedTables { get; set; }
+        public DbSet<ActivityLog> ActivityLogs { get; set; } = null!;
+        public DbSet<SynchronizationJob> SynchronizationJobs { get; set; } = null!;
+        public DbSet<SynchronizationLog> SynchronizationLogs { get; set; } = null!;
+        public DbSet<SynchronizedTable> SynchronizedTables { get; set; } = null!;
 
         protected override void OnConfiguring(DbContextOptionsBuilder options)
         {

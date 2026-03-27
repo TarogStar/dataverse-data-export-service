@@ -84,7 +84,8 @@ namespace EmBrito.Dataverse.DataExport.Core
                 .SynchronizedTables
                 .Where(x => x.LogicalName == tableName)
                 .Select(SynchronizedTableToTableSetting)
-                .FirstOrDefault();
+                .FirstOrDefault()
+                ?? throw new KeyNotFoundException($"Table {tableName} could not be found after update.");
 
             return updatedTableSetting;
         }
@@ -239,7 +240,8 @@ namespace EmBrito.Dataverse.DataExport.Core
                 Enabled = table.Enabled,
                 Id = table.Id,
                 LogicalName = table.LogicalName,
-                TableSchema = table.TableSchema
+                TableSchema = table.TableSchema,
+                ViewId = table.ViewId
             };
         }
 

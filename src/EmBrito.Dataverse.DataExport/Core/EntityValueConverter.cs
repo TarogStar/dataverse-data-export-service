@@ -10,7 +10,7 @@ namespace EmBrito.Dataverse.DataExport.Core
     public static class EntityValueConverter
     {
 
-        public static object? ToPrimitiveValue(object attributeValue)
+        public static object? ToPrimitiveValue(object? attributeValue)
         {
 
             if (attributeValue is null)

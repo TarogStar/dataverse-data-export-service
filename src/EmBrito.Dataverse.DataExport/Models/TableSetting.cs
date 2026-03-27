@@ -19,5 +19,7 @@ namespace EmBrito.Dataverse.Data.Export.Models
 
         public string? TableSchema { get; internal set; }
 
+        public Guid? ViewId { get; internal set; }
+
     }
 }

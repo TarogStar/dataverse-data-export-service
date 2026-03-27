@@ -13,6 +13,7 @@ namespace EmBrito.Dataverse.DataExport.Schema
     {
         TableDefinition BuildDefinitions();
         IDefinitionBuilderConfig ExcludeAttributes(Predicate<AttributeMetadata> predicate);
+        IDefinitionBuilderConfig IncludeOnlyAttributes(IEnumerable<string> attributeNames);
         void SetNamePrefix(string prefix);
         public void SetNameSufix(string sufix);
     }
@@ -77,6 +78,19 @@ namespace EmBrito.Dataverse.DataExport.Schema
         public IDefinitionBuilderConfig ExcludeAttributes(Predicate<AttributeMetadata> predicate)
         {
             _attributes.RemoveAll(predicate);
+            return this;
+        }
+
+        /// <summary>
+        /// Keeps only the listed attributes (by logical name). The primary ID attribute
+        /// is always retained so the sync pipeline can identify records.
+        /// </summary>
+        public IDefinitionBuilderConfig IncludeOnlyAttributes(IEnumerable<string> attributeNames)
+        {
+            var allowed = new HashSet<string>(attributeNames, StringComparer.OrdinalIgnoreCase);
+            // Always keep the primary key so deltas and upserts work
+            allowed.Add(_entityMetadata.PrimaryIdAttribute);
+            _attributes.RemoveAll(a => !allowed.Contains(a.LogicalName));
             return this;
         }
 

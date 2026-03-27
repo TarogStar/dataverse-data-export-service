@@ -25,6 +25,12 @@ namespace EmBrito.Dataverse.DataExport.Sql.Models
 
         public string? TableSchema { get; set; }
 
+        /// <summary>
+        /// Optional savedquery (system view) ID. When set, only columns present in the
+        /// view's FetchXML are synced to SQL, reducing storage and transfer overhead.
+        /// </summary>
+        public Guid? ViewId { get; set; }
+
         public List<SynchronizationLog> Logs { get; set; } = new List<SynchronizationLog>();
     }
 }
