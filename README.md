@@ -50,6 +50,16 @@ The following describes the available application settings.
 | TableNameSufix | (Optional) A sufix applied to all table names. E.g.: if the Dataverse logical name is "account" and "TableNameSufix" is set to "base", the table will be created as "accountbase".
 | EnableIdColumn | (Optional) An "Id" Column is introduced to every table to keep it backwards compatible with the [Microsoft Data Export Service (DES)][1] . The value of the "Id" column will always be the same of the primary key column. For example, in the account table the primary column "accountid" and "Id" column will have the same value. To disable this feature and prevent the Id column from being generated set this value to "false". Default is "true".
 
+### _SynchronizedTables Columns
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| LogicalName | nvarchar(150) | **(Required)** The Dataverse entity **logical name** (e.g. `account`, `quote`). Must match exactly — display names will not work. |
+| Enabled | bit | **(Required)** Set to `1` to include this table in synchronization. |
+| ViewId | uniqueidentifier | (Optional) A savedquery (system view) GUID. When set, only columns in that view are synced. `NULL` = sync all columns. |
+| DataToken | nvarchar(150) | (Managed by service) The change-tracking delta token from the last successful sync. |
+| TableSchema | nvarchar(max) | (Managed by service) JSON representation of the current SQL table schema. |
+
 ### Initializing the SQL Database
 
 Every time the service runs it will make an attempt to initialize the database in case it is empty (have no tables at all).
@@ -60,6 +70,30 @@ To register Dataverse tables (entities) to for synchronization, open the SQL dat
 Enter the table (entity) logical name and "true" for the enabled column.
 
 ![adding new tables for synchronization](https://github.com/emerbrito/dataverse-data-export-service/blob/main/images/add-new-tables.jpg)
+
+### View-Based Column Filtering (Optional)
+
+By default the service synchronizes every column on each registered table. For large tables where you only need a subset of columns, you can restrict synchronization to the columns defined in a Dataverse **system view** (savedquery).
+
+To enable view filtering, set the `ViewId` column on the `_SynchronizedTables` row to the GUID of a system view:
+
+```sql
+UPDATE _SynchronizedTables
+SET ViewId = 'XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX'  -- savedquery GUID
+WHERE LogicalName = 'quote';
+```
+
+You can find the view GUID from the end of the url after id=
+```
+
+**Behavior:**
+- When `ViewId` is set, only the columns listed in the view's FetchXML (plus the primary key) are synced. The SQL table schema is automatically updated — extra columns are dropped and the `ColumnSet` sent to Dataverse is restricted to reduce data transfer.
+- When `ViewId` is `NULL`, all columns are synced (default behavior).
+- If the view cannot be found or uses `<all-attributes/>`, the service logs a warning and falls back to syncing all columns.
+
+### Schema Upgrades
+
+The service automatically applies schema upgrades to the SQL database on startup. When upgrading from an older version, new columns (such as `ViewId`) are added to `_SynchronizedTables` automatically — no manual `ALTER TABLE` statements are required.
 
 [1]: https://learn.microsoft.com/en-us/power-apps/developer/data-platform/data-export-service
 [2]: https://learn.microsoft.com/en-us/azure/azure-functions/functions-create-your-first-function-visual-studio
